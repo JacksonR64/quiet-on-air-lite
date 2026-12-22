@@ -11,10 +11,10 @@ cat > "$P" <<PL
 <key>Label</key><string>com.jackson.quiet-on-air-lite</string>
 <key>ProgramArguments</key><array><string>$PWD/quiet-on-air-lite</string></array>
 <key>RunAtLoad</key><true/><key>KeepAlive</key><true/>
-<key>StandardOutPath</key><string>/tmp/quiet-on-air-lite.log</string>
-<key>StandardErrorPath</key><string>/tmp/quiet-on-air-lite.log</string>
+<key>StandardOutPath</key><string>$HOME/Library/Logs/quiet-on-air-lite.log</string>
+<key>StandardErrorPath</key><string>$HOME/Library/Logs/quiet-on-air-lite.log</string>
 </dict></plist>
 PL
 launchctl bootout gui/$(id -u) "$P" 2>/dev/null || true
 launchctl bootstrap gui/$(id -u) "$P"
-echo "Quiet On Air Lite is running. Log: /tmp/quiet-on-air-lite.log"
+echo "Quiet On Air Lite is running. Log: ~/Library/Logs/quiet-on-air-lite.log"

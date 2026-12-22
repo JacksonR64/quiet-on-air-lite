@@ -17,10 +17,10 @@ I think out loud. I dictate most of what I write (with [Handy](https://handy.com
 | | |
 |---|---|
 | Trigger | Any Mac microphone in use (dictation, voice assistants, calls) |
-| Pauses | Apple Music and Spotify, including Music playing to a HomePod or AirPlay speaker |
+| Pauses | Whatever Control Centre shows as playing: YouTube and other browser video, Apple Music, Spotify, podcasts |
 | Resumes | 1 second after the mic stops, so short gaps don't make it flicker |
-| Polite | Only resumes what it paused. If nothing was playing, nothing starts |
-| Footprint | One ~80-line Swift file, no UI, no dependencies, runs at login |
+| Polite | Only resumes what it paused. If nothing was playing, nothing starts. Never touches Claude's voice, and leaves alone anything you start mid-call |
+| Footprint | One small Swift file, no UI, no dependencies, runs at login |
 
 ## Install
 
@@ -32,24 +32,26 @@ cd quiet-on-air-lite
 ./install.sh
 ```
 
-The first time it pauses music, macOS asks whether `quiet-on-air-lite` may control Music (or Spotify). Click **OK**.
+No permissions to grant.
 
 | Task | Command |
 |---|---|
-| Check whether any mic is live | `./quiet-on-air-lite --status` |
-| Watch the log | `tail -f /tmp/quiet-on-air-lite.log` |
+| Check whether any mic is live and what is playing | `./quiet-on-air-lite --status` |
+| Pause what is playing for 3 s, then resume it | `./quiet-on-air-lite --test` |
+| Watch the log | `tail -f ~/Library/Logs/quiet-on-air-lite.log` |
 | Stop and remove from login | `launchctl bootout gui/$(id -u) ~/Library/LaunchAgents/com.jackson.quiet-on-air-lite.plist` |
 | Update after a code change | `./install.sh` |
 
 ## How it works
 
 1. Every 0.3 s it asks Core Audio whether any input device is running (`kAudioDevicePropertyDeviceIsRunningSomewhere`). This is the same signal that turns on the orange mic dot in the menu bar.
-2. When a mic goes live, it asks Music and Spotify over AppleScript whether they are playing, pauses the ones that are, and remembers which ones it paused.
-3. When the mic has been quiet for a second, it presses play on just those apps.
+2. When a mic goes live, it asks macOS what is playing, through the private MediaRemote framework that Control Centre uses. Since macOS 15.4 ordinary apps can't read that, but Apple's own `osascript` can, so it asks through that. If something is playing, it sends pause and remembers what it paused.
+3. When the mic has been quiet for a second, it sends play, but only if that same thing is still there and still paused.
 
 ## Limits
 
-- **Only Music and Spotify.** Since macOS 15.4, apps can't read the system "now playing" state, so the tool can't safely tell whether browser tabs or other players are playing. Any app with an AppleScript `player state` can be added to the `apps` list in `main.swift`.
+- **One player at a time.** It pauses the player Control Centre shows. If two are playing at once, the other keeps going.
+- **Private framework.** A macOS update could close this route. `./quiet-on-air-lite --test` shows whether it still works.
 - **Music played straight on the HomePod** (from a phone, or by asking Siri) isn't controlled by the Mac, so it keeps playing.
 
 ## Background
