@@ -3,6 +3,7 @@
 set -e
 cd "$(dirname "$0")"
 swiftc -O main.swift -o quiet-on-air-lite
+clang -O2 -fobjc-arc -dynamiclib -arch arm64 -arch arm64e -arch x86_64 -framework Foundation nowplaying.m -o nowplaying.dylib
 P=~/Library/LaunchAgents/com.jackson.quiet-on-air-lite.plist
 cat > "$P" <<PL
 <?xml version="1.0" encoding="UTF-8"?>

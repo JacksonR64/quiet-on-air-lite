@@ -17,10 +17,10 @@ I think out loud. I dictate most of what I write (with [Handy](https://handy.com
 | | |
 |---|---|
 | Trigger | Any Mac microphone in use (dictation, voice assistants, calls) |
-| Pauses | Whatever Control Centre shows as playing: YouTube and other browser video, Apple Music, Spotify, podcasts |
+| Pauses | Everything macOS knows is playing: YouTube and other browser video, Apple Music, Spotify, podcasts |
 | Resumes | 1 second after the mic stops, so short gaps don't make it flicker |
 | Polite | Only resumes what it paused. If nothing was playing, nothing starts. Never touches Claude's voice, and leaves alone anything you start mid-call |
-| Footprint | One small Swift file, no UI, no dependencies, runs at login |
+| Footprint | Two small source files, no UI, no dependencies, runs at login |
 
 ## Install
 
@@ -45,12 +45,12 @@ No permissions to grant.
 ## How it works
 
 1. Every 0.3 s it asks Core Audio whether any input device is running (`kAudioDevicePropertyDeviceIsRunningSomewhere`). This is the same signal that turns on the orange mic dot in the menu bar.
-2. When a mic goes live, it asks macOS what is playing, through the private MediaRemote framework that Control Centre uses. Since macOS 15.4 ordinary apps can't read that, but Apple's own `osascript` can, so it asks through that. If something is playing, it sends pause and remembers what it paused.
-3. When the mic has been quiet for a second, it sends play, but only if that same thing is still there and still paused.
+2. When a mic goes live, it asks macOS for every player, through the private MediaRemote framework that Control Centre uses. Since macOS 15.4 ordinary apps can't read that but Apple's own binaries can, so the system `perl` loads a small helper (`nowplaying.m`) that asks. Each player that is playing gets a pause, and the tool remembers which. (The idea comes from [mediaremote-adapter](https://github.com/ungive/mediaremote-adapter).)
+3. When the mic has been quiet for a second, it sends play to just those, and only if the same thing is still there and still paused.
 
 ## Limits
 
-- **One player at a time.** It pauses the player Control Centre shows. If two are playing at once, the other keeps going.
+- **Must show up in Control Centre.** Sound from apps or pages that don't report what they're playing, or a muted video, isn't paused.
 - **Private framework.** A macOS update could close this route. `./quiet-on-air-lite --test` shows whether it still works.
 - **Music played straight on the HomePod** (from a phone, or by asking Siri) isn't controlled by the Mac, so it keeps playing.
 

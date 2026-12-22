@@ -1,3 +1,4 @@
 quiet-on-air-lite
 *.log
 quiet-on-air-lite.v1
+nowplaying.dylib

@@ -28,64 +28,51 @@ func micInUse() -> Bool {
     return false
 }
 
-// macOS 15.4+ hides Now Playing from ordinary apps but not from Apple's own osascript, so ask through that.
-// It sees what Control Centre sees: Music, Spotify, YouTube in a browser, etc.
-// ponytail: one player only (the one Control Centre shows); if two play at once the other keeps going.
-let nowPlayingJS = """
-ObjC.import('Foundation');
-function run(argv) {
-  $.NSBundle.bundleWithPath('/System/Library/PrivateFrameworks/MediaRemote.framework/').load;
-  ObjC.bindFunction('MRMediaRemoteSendCommand', ['bool', ['int', 'id']]);
-  const R = $.NSClassFromString('MRNowPlayingRequest');
-  const path = R.localNowPlayingPlayerPath, item = R.localNowPlayingItem;
-  if (path.isNil() || item.isNil()) return '';
-  const app = ObjC.unwrap(path.client.bundleIdentifier) || '';
-  const title = ObjC.unwrap(item.nowPlayingInfo.valueForKey('kMRMediaRemoteNowPlayingInfoTitle')) || '';
-  const id = app + '|' + title;
-  if (argv[0] === 'pause') {
-    if (!R.localIsPlaying || app.startsWith('com.anthropic.')) return '';  // never touch Claude's voice
-    return $.MRMediaRemoteSendCommand(1, $()) ? id : '';
-  }
-  if (argv[0] === 'play') {  // only if it is still the thing we paused, and still paused
-    if (R.localIsPlaying || id !== argv[1]) return '';
-    return $.MRMediaRemoteSendCommand(0, $()) ? id : '';
-  }
-  return (R.localIsPlaying ? 'playing ' : 'paused ') + app;
-}
+// macOS 15.4+ hides Now Playing from ordinary apps but not from Apple's own binaries,
+// so perl loads our little nowplaying.dylib (nowplaying.m) and asks for us.
+let dylib = Bundle.main.executableURL!.resolvingSymlinksInPath()
+    .deletingLastPathComponent().appendingPathComponent("nowplaying.dylib").path
+let loader = """
+use DynaLoader; my $l = DynaLoader::dl_load_file($ARGV[0], 0) or die DynaLoader::dl_error();
+my $s = DynaLoader::dl_find_symbol($l, "qoa_run") or die "no symbol"; &{DynaLoader::dl_install_xsub("main::qoa", $s)};
 """
 
-func nowPlaying(_ args: String...) -> String {
+/// status: one line per player. pause: pauses all that are playing, returns their ids. play: resumes only `ids`.
+func nowPlaying(_ cmd: String, _ ids: [String] = []) -> [String] {
     let p = Process(), out = Pipe()
-    p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-    p.arguments = ["-l", "JavaScript", "-e", nowPlayingJS] + args
+    p.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
+    p.arguments = ["-e", loader, dylib]
+    p.environment = ["QOA_CMD": cmd, "QOA_IDS": ids.joined(separator: "\n"), "HOME": NSHomeDirectory()]
     p.standardOutput = out
-    do { try p.run() } catch { log("osascript failed: \(error)"); return "" }
-    DispatchQueue.global().asyncAfter(deadline: .now() + 5) { if p.isRunning { p.terminate() } }
+    do { try p.run() } catch { log("perl failed: \(error)"); return [] }
+    DispatchQueue.global().asyncAfter(deadline: .now() + 8) { if p.isRunning { p.terminate() } }
     let data = out.fileHandleForReading.readDataToEndOfFile()
     p.waitUntilExit()
-    if p.terminationStatus != 0 { log("osascript exit \(p.terminationStatus)") }
-    return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    if p.terminationStatus != 0 { log("now playing helper exit \(p.terminationStatus)") }
+    return String(decoding: data, as: UTF8.self).split(separator: "\n").map(String.init)
 }
 
-func appName(_ id: String) -> String { String(id.prefix { $0 != "|" }) }  // keep titles out of the log
+func apps(_ ids: [String]) -> String {  // app names only: keep titles out of the log
+    ids.map { String($0.prefix { $0 != "|" }) }.joined(separator: ", ")
+}
 
 func log(_ s: String) { print("\(Date()) \(s)"); fflush(stdout) }
 
 if CommandLine.arguments.contains("--status") {
-    print("mic in use:", micInUse()); print("now playing:", nowPlaying("status")); exit(0)
+    print("mic in use:", micInUse()); nowPlaying("status").forEach { print($0) }; exit(0)
 }
 if CommandLine.arguments.contains("--test") {  // pause what's playing, wait 3 s, resume it
-    let id = nowPlaying("pause")
-    if id.isEmpty { print("nothing playing"); exit(1) }
+    let ids = nowPlaying("pause")
+    if ids.isEmpty { print("nothing playing"); exit(1) }
     sleep(3)
-    let mid = nowPlaying("status"), back = nowPlaying("play", id)
-    sleep(1)
-    let end = nowPlaying("status")
-    print(mid, "->", end)
-    exit(mid.hasPrefix("paused") && back == id && end.hasPrefix("playing") ? 0 : 1)
+    let leftovers = nowPlaying("status").filter { $0.hasPrefix("playing") && !$0.contains("com.anthropic.") }
+    let back = nowPlaying("play", ids)
+    let ok = leftovers.isEmpty && back.sorted() == ids.sorted()
+    print("paused:", apps(ids), "| still playing:", leftovers, "| resumed:", apps(back), ok ? "| OK" : "| FAILED")
+    exit(ok ? 0 : 1)
 }
 
-var paused = ""            // what we paused, "" = nothing
+var paused: [String] = []  // ids we paused
 var micWasOn = false
 var quietSince: Date? = nil
 log("Quiet On Air Lite running")
@@ -97,15 +84,15 @@ Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { _ in
         // Only as the mic goes live: anything started mid-call was started on purpose.
         if !micWasOn && paused.isEmpty {
             paused = nowPlaying("pause")
-            log(paused.isEmpty ? "mic on, nothing playing" : "mic on, paused \(appName(paused))")
+            log(paused.isEmpty ? "mic on, nothing playing" : "mic on, paused \(apps(paused))")
         }
     } else if !paused.isEmpty {
         let since = quietSince ?? Date()
         quietSince = since
         if Date().timeIntervalSince(since) >= resumeDelay {
             let back = nowPlaying("play", paused)
-            log(back.isEmpty ? "mic off, left \(appName(paused)) alone" : "mic off, resumed \(appName(paused))")
-            paused = ""; quietSince = nil
+            log("mic off, resumed \(back.isEmpty ? "nothing" : apps(back))")
+            paused = []; quietSince = nil
         }
     }
 }
