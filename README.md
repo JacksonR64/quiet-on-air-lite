@@ -47,7 +47,7 @@ To change the 30 seconds: `defaults write com.jackson.quiet-on-air-lite.settings
 | Pause headphone audio on a call while either of you talks | `./quiet-on-air-lite mode anyone talking` |
 | ...only while you talk | `./quiet-on-air-lite mode me talking` |
 | ...only while Claude talks | `./quiet-on-air-lite mode claude talking` |
-| ...never (the default) | `./quiet-on-air-lite mode keep playing` |
+| ...never (the default until you pick one) | `./quiet-on-air-lite mode keep playing` |
 | Watch the log | `tail -f ~/Library/Logs/quiet-on-air-lite.log` |
 | Stop and remove from login | `launchctl bootout gui/$(id -u) ~/Library/LaunchAgents/com.jackson.quiet-on-air-lite.plist` |
 | Update after a code change | `./install.sh` |
