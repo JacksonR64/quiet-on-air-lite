@@ -1,5 +1,6 @@
 // During a Claude voice call: is anyone talking? Loudness only; no audio is kept, written or sent.
 // Two ears: the mic (you), and a tap on the Claude app's own output (Claude, without the music in it).
+import AppKit
 import CoreAudio
 import Foundation
 
@@ -118,8 +119,7 @@ final class CallEars {
 func output(of app: String) -> AudioObjectID {
     let system = AudioObjectID(kAudioObjectSystemObject)
     let routes = UserDefaults(suiteName: "com.vorssaint.utils")?.dictionary(forKey: "appOutputDevices") as? [String: String] ?? [:]
-    let name = app.hasPrefix("com.apple.WebKit") ? "com.apple.Safari" : app
-    if let uid = routes.first(where: { name == $0.key || name.hasPrefix($0.key + ".") })?.value,  // a Chrome web app follows Chrome
+    if let uid = routes.first(where: { app == $0.key || app.hasPrefix($0.key + ".") })?.value,  // a Chrome web app follows Chrome
        let d = ids(system, kAudioHardwarePropertyDevices).first(where: { value($0, kAudioDevicePropertyDeviceUID, "" as CFString) as String == uid }) { return d }
     return value(system, kAudioHardwarePropertyDefaultOutputDevice, AudioObjectID(0))
 }
@@ -133,8 +133,22 @@ func claudeApart() -> Bool {
         .contains { bluetooth($0) && !ids($0, kAudioDevicePropertyStreams, kAudioDevicePropertyScopeOutput).isEmpty }
         && !bluetooth(output(of: "com.anthropic.claudefordesktop"))
 }
+/// Safari and apps built on WebKit (Friendly Streaming) all play under one name. The apps really making sound right now:
+func webKitApps() -> [String] {
+    typealias Owner = @convention(c) (pid_t) -> pid_t
+    guard let f = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "responsibility_get_pid_responsible_for_pid") else { return [] }
+    let owner = unsafeBitCast(f, to: Owner.self)
+    return ids(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyProcessObjectList).filter {
+        value($0, kAudioProcessPropertyIsRunningOutput, UInt32(0)) != 0
+            && (value($0, kAudioProcessPropertyBundleID, "" as CFString) as String).hasPrefix("com.apple.WebKit")
+    }.compactMap { NSRunningApplication(processIdentifier: owner(value($0, kAudioProcessPropertyPID, pid_t(0))))?.bundleIdentifier }
+}
 func inHeadphones(_ players: [String]) -> Bool {
-    !players.isEmpty && players.allSatisfy { bluetooth(output(of: String($0.split(separator: "|").first ?? ""))) }
+    !players.isEmpty && players.allSatisfy {
+        let app = String($0.split(separator: "|").first ?? "")
+        let apps = app.hasPrefix("com.apple.WebKit") ? webKitApps() : []
+        return (apps.isEmpty ? [app] : apps).allSatisfy { bluetooth(output(of: $0)) }
+    }
 }
 
 /// Should the music be paused because of the call? Not asked when it is only in headphones. Paused from the start, plays once nobody has spoken for a
