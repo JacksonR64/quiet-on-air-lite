@@ -19,12 +19,13 @@ I think out loud. I dictate most of what I write (with [Handy](https://handy.com
 | Trigger | Any Mac microphone in use (dictation, voice assistants, calls) |
 | Pauses | Everything macOS knows is playing: YouTube and other browser video, Apple Music, Spotify, podcasts |
 | Resumes | 1 second after the mic stops, so short gaps don't make it flicker |
+| Claude calls | On a Claude voice call, music also comes back after 30 seconds with nobody talking, and pauses again when Claude speaks |
 | Polite | Only resumes what it paused. If nothing was playing, nothing starts. Never touches Claude's voice, and leaves alone anything you start mid-call |
-| Footprint | Two small source files, no UI, no dependencies, runs at login |
+| Footprint | Three small source files, no UI, no dependencies, runs at login |
 
 ## Install
 
-Needs macOS and the Xcode command line tools (`xcode-select --install`).
+Needs macOS 14.4 or later and the Xcode command line tools (`xcode-select --install`).
 
 ```sh
 git clone https://github.com/JacksonR64/quiet-on-air-lite.git
@@ -32,7 +33,9 @@ cd quiet-on-air-lite
 ./install.sh
 ```
 
-No permissions to grant.
+macOS asks for two permissions, Microphone and System Audio Recording. They are only used during Claude calls, to check how loud each side is. Nothing is recorded. Without them, music stays paused for the whole call.
+
+To change the 30 seconds: `defaults write com.jackson.quiet-on-air-lite.settings quietAfter 45`, then run `./install.sh` again.
 
 | Task | Command |
 |---|---|
@@ -47,6 +50,10 @@ No permissions to grant.
 1. Every 0.3 s it asks Core Audio whether any input device is running (`kAudioDevicePropertyDeviceIsRunningSomewhere`). This is the same signal that turns on the orange mic dot in the menu bar.
 2. When a mic goes live, it asks macOS for every player, through the private MediaRemote framework that Control Centre uses. Since macOS 15.4 ordinary apps can't read that but Apple's own binaries can, so the system `perl` loads a small helper (`nowplaying.m`) that asks. Each player that is playing gets a pause, and the tool remembers which. (The idea comes from [mediaremote-adapter](https://github.com/ungive/mediaremote-adapter).)
 3. When the mic has been quiet for a second, it sends play to just those, and only if the same thing is still there and still paused.
+
+### Claude calls
+
+The Claude app holds the mic for the whole call and doesn't say when it has gone into quiet listening, so the tool goes by loudness (`callears.swift`). It listens to the mic for you, and to the Claude app's own sound for Claude. While music plays the mic hears the music too, so what pauses it again is Claude speaking, not you.
 
 ## Limits
 
