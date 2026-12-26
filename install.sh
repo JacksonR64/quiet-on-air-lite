@@ -1,6 +1,7 @@
 #!/bin/sh
 # Build and (re)start Quiet On Air Lite as a login item.
-# It is an app bundle so macOS can ask for the two permissions used during Claude calls. A rebuild asks again.
+# It is an app bundle so macOS can ask for the two permissions used during Claude calls.
+# Signed with a fixed local certificate so a rebuild keeps them; without it, every rebuild asks again.
 set -e
 cd "$(dirname "$0")"
 APP="$HOME/Applications/Quiet On Air Lite.app"
@@ -25,7 +26,7 @@ cat > "$B/Info.plist" <<PL
 </dict></plist>
 PL
 codesign -f -s - "$B/MacOS/nowplaying.dylib"
-codesign -f -s - "build/Quiet On Air Lite.app"
+codesign -f -s "Claude Ring Signing (local)" "build/Quiet On Air Lite.app" || codesign -f -s - "build/Quiet On Air Lite.app"
 P=~/Library/LaunchAgents/com.jackson.quiet-on-air-lite.plist
 launchctl bootout gui/$(id -u) "$P" 2>/dev/null || true
 mkdir -p "$HOME/Applications"

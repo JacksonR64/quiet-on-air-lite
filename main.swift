@@ -70,9 +70,15 @@ var wasOn = false
 var quietSince: Date? = nil
 var ears: CallEars? = nil
 var rule = CallRule()
+var lastLook = Date()
 log("Quiet On Air Lite running")
 Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { _ in
-    let use = micUse()
+    // Pause the moment a mic comes on, then find out who for: that second part is slow on a busy Mac.
+    let use: MicUse
+    if let e = ears, rule.paused, e.live { use = MicUse(call: e.call) }
+    else if ears == nil && !micOn() { use = MicUse() }
+    else if !wasOn && ears == nil { use = MicUse(others: true) }
+    else { use = micUse() }
     if let e = ears, use.call == nil || use.call! != e.call {
         log("call ended or moved, could hear both sides: \(e.works)")
         e.stop(); ears = nil
@@ -82,16 +88,18 @@ Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { _ in
     let last = [ears?.mic.lastSound, ears?.claude.lastSound].compactMap { $0 }.max()
     let forCall = rule.step(call: use.call != nil, works: ears?.works ?? false,
                             quietFor: last.map { Date().timeIntervalSince($0) } ?? 0,
-                            claudeSpeaking: ears?.claude.lastSound.map { Date().timeIntervalSince($0) < 0.6 } ?? false,
+                            claudeSpeaking: ears?.claude.lastSound.map { $0 > lastLook } ?? false,
                             quietAfter: quietAfter)
+    lastLook = Date()
     let on = use.others || forCall
     defer { wasOn = on }
     if on {
         quietSince = nil
         // Only as talking starts: anything started in the middle was started on purpose.
         if !wasOn && paused.isEmpty {
+            let t = Date()
             paused = nowPlaying("pause")
-            log(paused.isEmpty ? "talking, nothing playing" : "talking, paused \(apps(paused))")
+            log((paused.isEmpty ? "talking, nothing playing" : "talking, paused \(apps(paused))") + String(format: " (%.1f s)", Date().timeIntervalSince(t)))
         }
     } else if !paused.isEmpty {
         let since = quietSince ?? Date()

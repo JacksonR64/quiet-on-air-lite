@@ -17,12 +17,18 @@ func value<T>(_ o: AudioObjectID, _ s: AudioObjectPropertySelector, _ fallback: 
     return withUnsafeMutablePointer(to: &v) { AudioObjectGetPropertyData(o, &a, 0, nil, &n, $0) } == noErr ? v : fallback
 }
 
+func inputs() -> [AudioObjectID] {
+    ids(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDevices)
+        .filter { !ids($0, kAudioDevicePropertyStreams, kAudioDevicePropertyScopeInput).isEmpty }
+}
+/// Is any microphone on? Quick, but doesn't say who for, and we count too.
+func micOn() -> Bool { inputs().contains { value($0, kAudioDevicePropertyDeviceIsRunningSomewhere, UInt32(0)) != 0 } }
+
 struct MicUse { var call: (process: AudioObjectID, mic: AudioObjectID)?; var others = false }
 
-/// Who has a real microphone open, leaving ourselves out. A Claude voice call is the Claude app holding it.
+/// Who has a real microphone open, leaving ourselves out. Asks about every app, so it takes seconds on a busy Mac. A Claude voice call is the Claude app holding it.
 func micUse() -> MicUse {
-    let mics = Set(ids(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDevices)
-        .filter { !ids($0, kAudioDevicePropertyStreams, kAudioDevicePropertyScopeInput).isEmpty })
+    let mics = Set(inputs())
     var use = MicUse()
     for p in ids(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyProcessObjectList) {
         guard value(p, kAudioProcessPropertyIsRunningInput, UInt32(0)) != 0, value(p, kAudioProcessPropertyPID, pid_t(0)) != getpid(),
@@ -97,6 +103,11 @@ final class CallEars {
         }
     }
     func stop() { earQueue.async { [self] in mic.stop(); voice.stop() } }
+    /// Still the same call on the same mic? Two quick questions, unlike micUse().
+    var live: Bool {
+        value(call.process, kAudioProcessPropertyIsRunningInput, UInt32(0)) != 0
+            && ids(call.process, kAudioProcessPropertyDevices, kAudioObjectPropertyScopeInput).contains(call.mic)
+    }
     /// Without both permissions macOS hands us silence, which must not be mistaken for a quiet call.
     var works: Bool { mic.lastSound != nil && claude.lastSound != nil }
 }
