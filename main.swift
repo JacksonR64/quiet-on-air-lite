@@ -45,7 +45,7 @@ func apps(_ ids: [String]) -> String {  // app names only: keep titles out of th
 func log(_ s: String) { print("\(Date()) \(s)"); fflush(stdout) }
 
 if CommandLine.arguments.contains("--status") {
-    let u = micUse(); print("pausing is", switchedOff ? "off" : "on"); print("mode:", mode.rawValue); print("mic in use:", u.others || u.call != nil, "Claude call:", u.call != nil); nowPlaying("status").forEach { print($0) }; exit(0)
+    let u = micUse(); print("pausing is", switchedOff ? "off" : "on"); print("mode:", mode.name); print("mic in use:", u.others || u.call != nil, "Claude call:", u.call != nil); nowPlaying("status").forEach { print($0) }; exit(0)
 }
 var switchedOff: Bool { settings.bool(forKey: "off") }
 if let word = CommandLine.arguments.dropFirst().first, ["on", "off"].contains(word) {
@@ -54,11 +54,12 @@ if let word = CommandLine.arguments.dropFirst().first, ["on", "off"].contains(wo
 }
 var mode: Mode { Mode(rawValue: settings.string(forKey: "mode") ?? "") ?? .never }
 if CommandLine.arguments.dropFirst().first == "mode" {
-    if let word = CommandLine.arguments.dropFirst(2).first {
-        guard let m = Mode(rawValue: word) else { print("modes: \(Mode.allCases.map(\.rawValue).joined(separator: ", "))"); exit(1) }
+    let said = CommandLine.arguments.dropFirst(2).joined(separator: " ")
+    if !said.isEmpty {
+        guard let m = Mode(said: said) else { print("modes: \(Mode.allCases.map(\.name).joined(separator: ", "))"); exit(1) }
         settings.set(m.rawValue, forKey: "mode"); settings.synchronize()
     }
-    print("mode: \(mode.rawValue)"); exit(0)
+    print("mode: \(mode.name)"); exit(0)
 }
 if CommandLine.arguments.contains("--check") { checkCallRule(); exit(0) }
 if CommandLine.arguments.contains("--test") {  // pause what's playing, wait 3 s, resume it
@@ -105,7 +106,7 @@ Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { _ in
     }
     if let c = use.call, ears == nil { log("Claude call"); ears = CallEars(c, threshold: speechLevel); music = [] }
     let apart = use.call != nil && claudeApart() && inHeadphones(paused.isEmpty ? music : paused)
-    if apart != wasApart { log(apart ? "music is only in the headphones, mode: \(mode.rawValue)" : "music is not only in the headphones"); wasApart = apart }
+    if apart != wasApart { log(apart ? "music is only in the headphones, mode: \(mode.name)" : "music is not only in the headphones"); wasApart = apart }
 
     let last = [ears?.mic.lastSound, ears?.claude.lastSound].compactMap { $0 }.max()
     let ruleSays = rule.step(call: use.call != nil && !apart, works: ears?.works ?? false,

@@ -155,6 +155,20 @@ func inHeadphones(_ players: [String]) -> Bool {
 /// The rest are for music that is only in headphones.
 enum Mode: String, CaseIterable {
     case call, either, me, claude, never
+    /// What to call it out loud. The short words above still work.
+    var name: String {
+        switch self {
+        case .call: "whole call"
+        case .either: "anyone talking"
+        case .me: "me talking"
+        case .claude: "Claude talking"
+        case .never: "keep playing"
+        }
+    }
+    init?(said: String) {
+        guard let m = Mode.allCases.first(where: { [$0.rawValue, $0.name.lowercased()].contains(said.lowercased()) }) else { return nil }
+        self = m
+    }
     /// The mic can hear Claude through the speakers, so a sound there only counts as you while Claude is silent.
     func pauses(mic: Bool, claude: Bool) -> Bool {
         switch self {
@@ -183,6 +197,7 @@ func checkCallRule() {
     let heard = [(true, false), (false, true), (true, true), (false, false)]  // you, Claude, both, nobody
     func m(_ x: Mode) -> [Bool] { heard.map { x.pauses(mic: $0.0, claude: $0.1) } }
     precondition(m(.either) == [true, true, true, false]); precondition(m(.me) == [true, false, false, false])
+    precondition(Mode.allCases.allSatisfy { Mode(said: $0.name) == $0 && Mode(said: $0.rawValue) == $0 } && Mode(said: "loud") == nil)
     precondition(m(.claude) == [false, true, true, false]); precondition(m(.never) == [false, false, false, false])
     var r = CallRule()
     func s(_ call: Bool, _ quiet: Double, _ claude: Bool = false, works: Bool = true) -> Bool { r.step(call: call, works: works, quietFor: quiet, claudeSpeaking: claude, quietAfter: 30) }
