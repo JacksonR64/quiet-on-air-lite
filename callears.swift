@@ -151,7 +151,21 @@ func inHeadphones(_ players: [String]) -> Bool {
     }
 }
 
-/// Should the music be paused because of the call? Not asked when it is only in headphones. Paused from the start, plays once nobody has spoken for a
+/// What pauses music that is only in headphones, during a Claude call.
+enum Mode: String, CaseIterable {
+    case either, me, claude, never
+    /// The mic can hear Claude through the speakers, so a sound there only counts as you while Claude is silent.
+    func pauses(mic: Bool, claude: Bool) -> Bool {
+        switch self {
+        case .either: mic || claude
+        case .me: mic && !claude
+        case .claude: claude
+        case .never: false
+        }
+    }
+}
+
+/// Should the music be paused because of the call? Used when it isn't only in headphones. Paused from the start, plays once nobody has spoken for a
 /// while, pauses again when Claude speaks. The mic can't be used for that last part: it hears the music too.
 struct CallRule {
     var paused = false, inCall = false
@@ -164,6 +178,10 @@ struct CallRule {
     }
 }
 func checkCallRule() {
+    let heard = [(true, false), (false, true), (true, true), (false, false)]  // you, Claude, both, nobody
+    func m(_ x: Mode) -> [Bool] { heard.map { x.pauses(mic: $0.0, claude: $0.1) } }
+    precondition(m(.either) == [true, true, true, false]); precondition(m(.me) == [true, false, false, false])
+    precondition(m(.claude) == [false, true, true, false]); precondition(m(.never) == [false, false, false, false])
     var r = CallRule()
     func s(_ call: Bool, _ quiet: Double, _ claude: Bool = false, works: Bool = true) -> Bool { r.step(call: call, works: works, quietFor: quiet, claudeSpeaking: claude, quietAfter: 30) }
     precondition(!s(false, 99)); precondition(s(true, 99)); precondition(s(true, 29)); precondition(s(true, 99, works: false))

@@ -45,12 +45,20 @@ func apps(_ ids: [String]) -> String {  // app names only: keep titles out of th
 func log(_ s: String) { print("\(Date()) \(s)"); fflush(stdout) }
 
 if CommandLine.arguments.contains("--status") {
-    let u = micUse(); print("pausing is", switchedOff ? "off" : "on"); print("mic in use:", u.others || u.call != nil, "Claude call:", u.call != nil); nowPlaying("status").forEach { print($0) }; exit(0)
+    let u = micUse(); print("pausing is", switchedOff ? "off" : "on"); print("mode:", mode.rawValue); print("mic in use:", u.others || u.call != nil, "Claude call:", u.call != nil); nowPlaying("status").forEach { print($0) }; exit(0)
 }
 var switchedOff: Bool { settings.bool(forKey: "off") }
 if let word = CommandLine.arguments.dropFirst().first, ["on", "off"].contains(word) {
     settings.set(word == "off", forKey: "off"); settings.synchronize()
     print("Quiet On Air Lite is \(word)"); exit(0)
+}
+var mode: Mode { Mode(rawValue: settings.string(forKey: "mode") ?? "") ?? .never }
+if CommandLine.arguments.dropFirst().first == "mode" {
+    if let word = CommandLine.arguments.dropFirst(2).first {
+        guard let m = Mode(rawValue: word) else { print("modes: \(Mode.allCases.map(\.rawValue).joined(separator: ", "))"); exit(1) }
+        settings.set(m.rawValue, forKey: "mode"); settings.synchronize()
+    }
+    print("mode: \(mode.rawValue)"); exit(0)
 }
 if CommandLine.arguments.contains("--check") { checkCallRule(); exit(0) }
 if CommandLine.arguments.contains("--test") {  // pause what's playing, wait 3 s, resume it
@@ -81,6 +89,7 @@ var quietSince: Date? = nil
 var ears: CallEars? = nil
 var rule = CallRule()
 var lastLook = Date()
+var lastTalk = Date.distantPast  // in the way the mode cares about
 var music: [String] = []  // what was last playing, to know where it comes out
 log("Quiet On Air Lite running")
 Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { _ in
@@ -96,12 +105,16 @@ Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { _ in
     }
     if let c = use.call, ears == nil { log("Claude call"); ears = CallEars(c, threshold: speechLevel); music = [] }
     let apart = use.call != nil && claudeApart() && inHeadphones(paused.isEmpty ? music : paused)
-    if apart != wasApart { log(apart ? "music is only in the headphones: leaving it on for this call" : "music is not only in the headphones"); wasApart = apart }
+    if apart != wasApart { log(apart ? "music is only in the headphones, mode: \(mode.rawValue)" : "music is not only in the headphones"); wasApart = apart }
 
     let last = [ears?.mic.lastSound, ears?.claude.lastSound].compactMap { $0 }.max()
-    let forCall = rule.step(call: use.call != nil && !apart, works: ears?.works ?? false,
+    let ruleSays = rule.step(call: use.call != nil && !apart, works: ears?.works ?? false,
                             quietFor: last.map { Date().timeIntervalSince($0) } ?? 0,
                             claudeSpeaking: ears?.claude.lastSound.map { $0 > lastLook } ?? false, quietAfter: quietAfter)
+    // Claude's words have short gaps, so Claude counts as talking for a moment after each sound.
+    if apart, let e = ears, mode.pauses(mic: e.mic.lastSound.map { $0 > lastLook } ?? false,
+                                        claude: e.claude.lastSound.map { Date().timeIntervalSince($0) < 0.8 } ?? false) { lastTalk = Date() }
+    let forCall = apart ? Date().timeIntervalSince(lastTalk) < 4 : ruleSays
     lastLook = Date()
     let on = !switchedOff && (use.others || forCall)
     defer { wasOn = on }
@@ -109,7 +122,7 @@ Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { _ in
         quietSince = nil
         // Only as talking starts: anything started in the middle was started on purpose.
         if !wasOn && paused.isEmpty {
-            if use.call != nil, !use.others, claudeApart() {
+            if use.call != nil, !use.others, !apart, claudeApart() {
                 music = nowPlaying("status").filter { $0.hasPrefix("playing ") }.map { String($0.dropFirst(8)) }
                 if inHeadphones(music) { return }
             }

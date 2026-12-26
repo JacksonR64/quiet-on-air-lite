@@ -20,7 +20,7 @@ I think out loud. I dictate most of what I write (with [Handy](https://handy.com
 | Pauses | Everything macOS knows is playing: YouTube and other browser video, Apple Music, Spotify, podcasts |
 | Resumes | 1 second after the mic stops, so short gaps don't make it flicker |
 | Claude calls | On a Claude voice call, music also comes back after 30 seconds with nobody talking, and pauses again when Claude speaks |
-| Headphones | If the music or video is only in Bluetooth headphones and Claude is on another output, a Claude call leaves it playing |
+| Headphones | If the music or video is only in Bluetooth headphones and Claude is on another output, a Claude call leaves it playing, or pauses it only while someone talks (see modes) |
 | Polite | Only resumes what it paused. If nothing was playing, nothing starts. Never touches Claude's voice, and leaves alone anything you start mid-call |
 | Footprint | Three small source files, no UI, no dependencies, runs at login |
 
@@ -43,6 +43,10 @@ To change the 30 seconds: `defaults write com.jackson.quiet-on-air-lite.settings
 | Check whether any mic is live and what is playing | `./quiet-on-air-lite --status` |
 | Pause what is playing for 3 s, then resume it | `./quiet-on-air-lite --test` |
 | Turn pausing off or on (no restart) | `./quiet-on-air-lite off` / `./quiet-on-air-lite on` |
+| Pause headphone audio on a call while either of you talks | `./quiet-on-air-lite mode either` |
+| ...only while you talk | `./quiet-on-air-lite mode me` |
+| ...only while Claude talks | `./quiet-on-air-lite mode claude` |
+| ...never (the default) | `./quiet-on-air-lite mode never` |
 | Watch the log | `tail -f ~/Library/Logs/quiet-on-air-lite.log` |
 | Stop and remove from login | `launchctl bootout gui/$(id -u) ~/Library/LaunchAgents/com.jackson.quiet-on-air-lite.plist` |
 | Update after a code change | `./install.sh` |
