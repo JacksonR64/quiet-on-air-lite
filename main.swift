@@ -2,31 +2,13 @@
 // Only resumes what it paused itself. Build: ./install.sh
 import Foundation
 import CoreAudio
+import AVFoundation
 
+// Tune without rebuilding: defaults write com.jackson.quiet-on-air-lite.settings quietAfter 45
+let settings = UserDefaults(suiteName: "com.jackson.quiet-on-air-lite.settings")!
+let quietAfter = settings.object(forKey: "quietAfter") as? Double ?? 30      // seconds without speech before music plays during a Claude call
+let speechLevel = settings.object(forKey: "speechLevel") as? Float ?? -42   // dB; louder than this counts as someone speaking
 let resumeDelay = 1.0             // seconds of mic silence before resuming
-
-func micInUse() -> Bool {
-    var addr = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDevices,
-        mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
-    var size: UInt32 = 0
-    AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size)
-    var ids = [AudioDeviceID](repeating: 0, count: Int(size) / MemoryLayout<AudioDeviceID>.size)
-    AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size, &ids)
-    for id in ids {
-        var s = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyStreams,
-            mScope: kAudioDevicePropertyScopeInput, mElement: kAudioObjectPropertyElementMain)
-        var n: UInt32 = 0
-        AudioObjectGetPropertyDataSize(id, &s, 0, nil, &n)
-        if n == 0 { continue }  // not an input device
-        var r = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyDeviceIsRunningSomewhere,
-            mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
-        var running: UInt32 = 0
-        var rs = UInt32(MemoryLayout<UInt32>.size)
-        AudioObjectGetPropertyData(id, &r, 0, nil, &rs, &running)
-        if running != 0 { return true }
-    }
-    return false
-}
 
 // macOS 15.4+ hides Now Playing from ordinary apps but not from Apple's own binaries,
 // so perl loads our little nowplaying.dylib (nowplaying.m) and asks for us.
@@ -59,8 +41,9 @@ func apps(_ ids: [String]) -> String {  // app names only: keep titles out of th
 func log(_ s: String) { print("\(Date()) \(s)"); fflush(stdout) }
 
 if CommandLine.arguments.contains("--status") {
-    print("mic in use:", micInUse()); nowPlaying("status").forEach { print($0) }; exit(0)
+    let u = micUse(); print("mic in use:", u.others || u.call != nil, "Claude call:", u.call != nil); nowPlaying("status").forEach { print($0) }; exit(0)
 }
+if CommandLine.arguments.contains("--check") { checkCallRule(); exit(0) }
 if CommandLine.arguments.contains("--test") {  // pause what's playing, wait 3 s, resume it
     let ids = nowPlaying("pause")
     if ids.isEmpty { print("nothing playing"); exit(1) }
@@ -72,26 +55,50 @@ if CommandLine.arguments.contains("--test") {  // pause what's playing, wait 3 s
     exit(ok ? 0 : 1)
 }
 
+setvbuf(stdout, nil, _IOLBF, 0)
+AVCaptureDevice.requestAccess(for: .audio) { log("microphone allowed: \($0)") }
+if !settings.bool(forKey: "askedForSound") {  // have macOS ask now, not in the middle of the first call
+    earQueue.async {
+        let t = Tap(threshold: speechLevel)
+        log("asked to hear Claude's voice: \(t.start(CATapDescription(stereoGlobalTapButExcludeProcesses: [])))")
+        t.stop(); settings.set(true, forKey: "askedForSound")
+    }
+}
+
 var paused: [String] = []  // ids we paused
-var micWasOn = false
+var wasOn = false
 var quietSince: Date? = nil
+var ears: CallEars? = nil
+var rule = CallRule()
 log("Quiet On Air Lite running")
 Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { _ in
-    let on = micInUse()
-    defer { micWasOn = on }
+    let use = micUse()
+    if let e = ears, use.call == nil || use.call! != e.call {
+        log("call ended or moved, could hear both sides: \(e.works)")
+        e.stop(); ears = nil
+    }
+    if let c = use.call, ears == nil { log("Claude call"); ears = CallEars(c, threshold: speechLevel) }
+
+    let last = [ears?.mic.lastSound, ears?.claude.lastSound].compactMap { $0 }.max()
+    let forCall = rule.step(call: use.call != nil, works: ears?.works ?? false,
+                            quietFor: last.map { Date().timeIntervalSince($0) } ?? 0,
+                            claudeSpeaking: ears?.claude.lastSound.map { Date().timeIntervalSince($0) < 0.6 } ?? false,
+                            quietAfter: quietAfter)
+    let on = use.others || forCall
+    defer { wasOn = on }
     if on {
         quietSince = nil
-        // Only as the mic goes live: anything started mid-call was started on purpose.
-        if !micWasOn && paused.isEmpty {
+        // Only as talking starts: anything started in the middle was started on purpose.
+        if !wasOn && paused.isEmpty {
             paused = nowPlaying("pause")
-            log(paused.isEmpty ? "mic on, nothing playing" : "mic on, paused \(apps(paused))")
+            log(paused.isEmpty ? "talking, nothing playing" : "talking, paused \(apps(paused))")
         }
     } else if !paused.isEmpty {
         let since = quietSince ?? Date()
         quietSince = since
         if Date().timeIntervalSince(since) >= resumeDelay {
             let back = nowPlaying("play", paused)
-            log("mic off, resumed \(back.isEmpty ? "nothing" : apps(back))")
+            log("quiet, resumed \(back.isEmpty ? "nothing, players now: \(nowPlaying("status").joined(separator: ", "))" : apps(back))")
             paused = []; quietSince = nil
         }
     }

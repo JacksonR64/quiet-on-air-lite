@@ -1,0 +1,122 @@
+// During a Claude voice call: is anyone talking? Loudness only; no audio is kept, written or sent.
+// Two ears: the mic (you), and a tap on the Claude app's own output (Claude, without the music in it).
+import CoreAudio
+import Foundation
+
+func ids(_ o: AudioObjectID, _ s: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> [AudioObjectID] {
+    var a = AudioObjectPropertyAddress(mSelector: s, mScope: scope, mElement: kAudioObjectPropertyElementMain)
+    var n: UInt32 = 0
+    guard AudioObjectGetPropertyDataSize(o, &a, 0, nil, &n) == noErr, n > 0 else { return [] }
+    var v = [AudioObjectID](repeating: 0, count: Int(n) / MemoryLayout<AudioObjectID>.size)
+    guard AudioObjectGetPropertyData(o, &a, 0, nil, &n, &v) == noErr else { return [] }
+    return Array(v.prefix(Int(n) / MemoryLayout<AudioObjectID>.size))
+}
+func value<T>(_ o: AudioObjectID, _ s: AudioObjectPropertySelector, _ fallback: T) -> T {
+    var a = AudioObjectPropertyAddress(mSelector: s, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+    var v = fallback, n = UInt32(MemoryLayout<T>.size)
+    return withUnsafeMutablePointer(to: &v) { AudioObjectGetPropertyData(o, &a, 0, nil, &n, $0) } == noErr ? v : fallback
+}
+
+struct MicUse { var call: (process: AudioObjectID, mic: AudioObjectID)?; var others = false }
+
+/// Who has a real microphone open, leaving ourselves out. A Claude voice call is the Claude app holding it.
+func micUse() -> MicUse {
+    let mics = Set(ids(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDevices)
+        .filter { !ids($0, kAudioDevicePropertyStreams, kAudioDevicePropertyScopeInput).isEmpty })
+    var use = MicUse()
+    for p in ids(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyProcessObjectList) {
+        guard value(p, kAudioProcessPropertyIsRunningInput, UInt32(0)) != 0, value(p, kAudioProcessPropertyPID, pid_t(0)) != getpid(),
+              let mic = ids(p, kAudioProcessPropertyDevices, kAudioObjectPropertyScopeInput).first(where: mics.contains) else { continue }
+        if (value(p, kAudioProcessPropertyBundleID, "" as CFString) as String).hasPrefix("com.anthropic.claudefordesktop") { use.call = (p, mic) }
+        else { use.others = true }
+    }
+    return use
+}
+
+/// Loudness of one input, in dB. Remembers when it was last above the threshold.
+final class Ear {
+    private let lock = NSLock(), threshold: Float
+    private var proc: AudioDeviceIOProcID?, device = AudioObjectID(0), last: Date?, now: Float = -120
+    init(threshold: Float) { self.threshold = threshold }
+    var lastSound: Date? { lock.withLock { last } }
+    var level: Float { lock.withLock { now } }
+    func start(_ d: AudioObjectID) -> Bool {
+        device = d
+        guard AudioDeviceCreateIOProcIDWithBlock(&proc, d, nil, { [weak self] _, input, _, _, _ in
+            var sum: Float = 0, n = 0
+            for b in UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input)) {
+                guard let s = b.mData?.assumingMemoryBound(to: Float.self) else { continue }
+                let c = Int(b.mDataByteSize) / 4
+                for i in 0..<c { sum += s[i] * s[i] }
+                n += c
+            }
+            guard let self, n > 0 else { return }
+            let db = 10 * log10(max(sum / Float(n), 1e-12))
+            self.lock.withLock { self.now = db; if db > self.threshold { self.last = Date() } }
+        }) == noErr else { return false }
+        return AudioDeviceStart(d, proc) == noErr
+    }
+    func stop() {
+        guard let p = proc else { return }
+        AudioDeviceStop(device, p); AudioDeviceDestroyIOProcID(device, p); proc = nil
+    }
+}
+
+/// Opening an ear blocks until any permission prompt is answered, so never do it on the main thread.
+let earQueue = DispatchQueue(label: "ears")
+
+/// Hears what an app plays, and nothing else.
+final class Tap {
+    let ear: Ear
+    private var tap = AudioObjectID(0), aggregate = AudioObjectID(0)
+    init(threshold: Float) { ear = Ear(threshold: threshold) }
+    func start(_ t: CATapDescription) -> Bool {
+        t.isPrivate = true
+        guard AudioHardwareCreateProcessTap(t, &tap) == noErr else { return false }
+        let d: [String: Any] = [kAudioAggregateDeviceNameKey: "Quiet On Air Lite", kAudioAggregateDeviceUIDKey: UUID().uuidString,
+                                kAudioAggregateDeviceIsPrivateKey: true, kAudioAggregateDeviceTapAutoStartKey: true,
+                                kAudioAggregateDeviceTapListKey: [[kAudioSubTapUIDKey: t.uuid.uuidString, kAudioSubTapDriftCompensationKey: true]]]
+        guard AudioHardwareCreateAggregateDevice(d as CFDictionary, &aggregate) == noErr else { return false }
+        return ear.start(aggregate)
+    }
+    func stop() {
+        ear.stop()
+        if aggregate != 0 { AudioHardwareDestroyAggregateDevice(aggregate) }
+        if tap != 0 { AudioHardwareDestroyProcessTap(tap) }
+    }
+}
+
+final class CallEars {
+    let mic: Ear, voice: Tap, call: (process: AudioObjectID, mic: AudioObjectID)
+    var claude: Ear { voice.ear }
+    init(_ call: (process: AudioObjectID, mic: AudioObjectID), threshold: Float) {
+        self.call = call; mic = Ear(threshold: threshold); voice = Tap(threshold: threshold)
+        earQueue.async { [self] in
+            let a = mic.start(call.mic), b = voice.start(CATapDescription(stereoMixdownOfProcesses: [call.process]))
+            if !a || !b { log("can't listen to the call: mic \(a), Claude \(b)") }
+        }
+    }
+    func stop() { earQueue.async { [self] in mic.stop(); voice.stop() } }
+    /// Without both permissions macOS hands us silence, which must not be mistaken for a quiet call.
+    var works: Bool { mic.lastSound != nil && claude.lastSound != nil }
+}
+
+/// Should the music be paused because of the call? Paused from the start, plays once nobody has spoken for a while,
+/// pauses again when Claude speaks. The mic can't be used for that last part: it hears the music too.
+struct CallRule {
+    var paused = false, inCall = false
+    mutating func step(call: Bool, works: Bool, quietFor: Double, claudeSpeaking: Bool, quietAfter: Double) -> Bool {
+        if !call { paused = false } else if !inCall { paused = true }
+        else if paused { paused = !(works && quietFor >= quietAfter) }
+        else { paused = claudeSpeaking }
+        inCall = call
+        return paused
+    }
+}
+func checkCallRule() {
+    var r = CallRule()
+    func s(_ call: Bool, _ quiet: Double, _ claude: Bool = false, works: Bool = true) -> Bool { r.step(call: call, works: works, quietFor: quiet, claudeSpeaking: claude, quietAfter: 30) }
+    precondition(!s(false, 99)); precondition(s(true, 99)); precondition(s(true, 29)); precondition(s(true, 99, works: false))
+    precondition(!s(true, 30)); precondition(!s(true, 1)); precondition(s(true, 0, true)); precondition(s(true, 5)); precondition(!s(true, 31)); precondition(!s(false, 0))
+    print("call rule OK")
+}
