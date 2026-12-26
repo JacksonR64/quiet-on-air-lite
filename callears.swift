@@ -33,7 +33,9 @@ func micUse() -> MicUse {
     for p in ids(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyProcessObjectList) {
         guard value(p, kAudioProcessPropertyIsRunningInput, UInt32(0)) != 0, value(p, kAudioProcessPropertyPID, pid_t(0)) != getpid(),
               let mic = ids(p, kAudioProcessPropertyDevices, kAudioObjectPropertyScopeInput).first(where: mics.contains) else { continue }
-        if (value(p, kAudioProcessPropertyBundleID, "" as CFString) as String).hasPrefix("com.anthropic.claudefordesktop") { use.call = (p, mic) }
+        let app = value(p, kAudioProcessPropertyBundleID, "" as CFString) as String
+        if app.hasPrefix("com.anthropic.claudefordesktop") { use.call = (p, mic) }
+        else if app == "local.jacksonrhoden.claude-ring" && claudeApart() { continue }  // listens around calls; headphones don't get in its way
         else { use.others = true }
     }
     return use
@@ -112,8 +114,31 @@ final class CallEars {
     var works: Bool { mic.lastSound != nil && claude.lastSound != nil }
 }
 
-/// Should the music be paused because of the call? Paused from the start, plays once nobody has spoken for a while,
-/// pauses again when Claude speaks. The mic can't be used for that last part: it hears the music too.
+// Where each app's sound goes. Vorssaint can send one app to another output; everything else uses the Mac's.
+func output(of app: String) -> AudioObjectID {
+    let system = AudioObjectID(kAudioObjectSystemObject)
+    let routes = UserDefaults(suiteName: "com.vorssaint.utils")?.dictionary(forKey: "appOutputDevices") as? [String: String] ?? [:]
+    let name = app.hasPrefix("com.apple.WebKit") ? "com.apple.Safari" : app
+    if let uid = routes.first(where: { name == $0.key || name.hasPrefix($0.key + ".") })?.value,  // a Chrome web app follows Chrome
+       let d = ids(system, kAudioHardwarePropertyDevices).first(where: { value($0, kAudioDevicePropertyDeviceUID, "" as CFString) as String == uid }) { return d }
+    return value(system, kAudioHardwarePropertyDefaultOutputDevice, AudioObjectID(0))
+}
+func bluetooth(_ d: AudioObjectID) -> Bool {
+    [kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE].contains(value(d, kAudioDevicePropertyTransportType, UInt32(0)))
+}
+// ponytail: any Bluetooth output counts as headphones; a Bluetooth speaker would too.
+/// Headphones are connected and Claude isn't in them.
+func claudeApart() -> Bool {
+    ids(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDevices)
+        .contains { bluetooth($0) && !ids($0, kAudioDevicePropertyStreams, kAudioDevicePropertyScopeOutput).isEmpty }
+        && !bluetooth(output(of: "com.anthropic.claudefordesktop"))
+}
+func inHeadphones(_ players: [String]) -> Bool {
+    !players.isEmpty && players.allSatisfy { bluetooth(output(of: String($0.split(separator: "|").first ?? ""))) }
+}
+
+/// Should the music be paused because of the call? Not asked when it is only in headphones. Paused from the start, plays once nobody has spoken for a
+/// while, pauses again when Claude speaks. The mic can't be used for that last part: it hears the music too.
 struct CallRule {
     var paused = false, inCall = false
     mutating func step(call: Bool, works: Bool, quietFor: Double, claudeSpeaking: Bool, quietAfter: Double) -> Bool {

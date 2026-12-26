@@ -14,11 +14,12 @@
 + (id)localOrigin;
 @end
 
-static BOOL waitFor(void (^start)(dispatch_block_t done)) {
+static BOOL waitLong(double secs, void (^start)(dispatch_block_t done)) {
     dispatch_semaphore_t s = dispatch_semaphore_create(0);
     start(^{ dispatch_semaphore_signal(s); });
-    return dispatch_semaphore_wait(s, dispatch_time(DISPATCH_TIME_NOW, 700 * NSEC_PER_MSEC)) == 0;
+    return dispatch_semaphore_wait(s, dispatch_time(DISPATCH_TIME_NOW, secs * NSEC_PER_SEC)) == 0;
 }
+static BOOL waitFor(void (^start)(dispatch_block_t done)) { return waitLong(0.7, start); }
 
 __attribute__((visibility("default"))) void qoa_run(void) { @autoreleasepool {
     void *mr = dlopen("/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote", RTLD_NOW);
@@ -32,7 +33,7 @@ __attribute__((visibility("default"))) void qoa_run(void) { @autoreleasepool {
     NSArray *ids = [env[@"QOA_IDS"] ?: @"" componentsSeparatedByString:@"\n"];
 
     __block NSArray *clients = nil;
-    if (!waitFor(^(dispatch_block_t done) {
+    if (!waitLong(2, ^(dispatch_block_t done) {  // slow to answer on a busy Mac
         getClients(q, ^(CFArrayRef a) { clients = [(__bridge NSArray *)a copy]; done(); });
     })) { fprintf(stderr, "no answer from MediaRemote\n"); exit(2); }
 

@@ -21,6 +21,10 @@ my $s = DynaLoader::dl_find_symbol($l, "qoa_run") or die "no symbol"; &{DynaLoad
 
 /// status: one line per player. pause: pauses all that are playing, returns their ids. play: resumes only `ids`.
 func nowPlaying(_ cmd: String, _ ids: [String] = []) -> [String] {
+    for _ in 0..<3 { if let r = askNowPlaying(cmd, ids) { return r } }
+    return []
+}
+func askNowPlaying(_ cmd: String, _ ids: [String]) -> [String]? {
     let p = Process(), out = Pipe()
     p.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
     p.arguments = ["-e", loader, dylib]
@@ -30,7 +34,7 @@ func nowPlaying(_ cmd: String, _ ids: [String] = []) -> [String] {
     DispatchQueue.global().asyncAfter(deadline: .now() + 8) { if p.isRunning { p.terminate() } }
     let data = out.fileHandleForReading.readDataToEndOfFile()
     p.waitUntilExit()
-    if p.terminationStatus != 0 { log("now playing helper exit \(p.terminationStatus)") }
+    if p.terminationStatus != 0 { log("now playing helper exit \(p.terminationStatus)"); return nil }
     return String(decoding: data, as: UTF8.self).split(separator: "\n").map(String.init)
 }
 
@@ -41,7 +45,12 @@ func apps(_ ids: [String]) -> String {  // app names only: keep titles out of th
 func log(_ s: String) { print("\(Date()) \(s)"); fflush(stdout) }
 
 if CommandLine.arguments.contains("--status") {
-    let u = micUse(); print("mic in use:", u.others || u.call != nil, "Claude call:", u.call != nil); nowPlaying("status").forEach { print($0) }; exit(0)
+    let u = micUse(); print("pausing is", switchedOff ? "off" : "on"); print("mic in use:", u.others || u.call != nil, "Claude call:", u.call != nil); nowPlaying("status").forEach { print($0) }; exit(0)
+}
+var switchedOff: Bool { settings.bool(forKey: "off") }
+if let word = CommandLine.arguments.dropFirst().first, ["on", "off"].contains(word) {
+    settings.set(word == "off", forKey: "off"); settings.synchronize()
+    print("Quiet On Air Lite is \(word)"); exit(0)
 }
 if CommandLine.arguments.contains("--check") { checkCallRule(); exit(0) }
 if CommandLine.arguments.contains("--test") {  // pause what's playing, wait 3 s, resume it
@@ -67,38 +76,46 @@ if !settings.bool(forKey: "askedForSound") {  // have macOS ask now, not in the 
 
 var paused: [String] = []  // ids we paused
 var wasOn = false
+var wasApart = false
 var quietSince: Date? = nil
 var ears: CallEars? = nil
 var rule = CallRule()
 var lastLook = Date()
+var music: [String] = []  // what was last playing, to know where it comes out
 log("Quiet On Air Lite running")
 Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { _ in
     // Pause the moment a mic comes on, then find out who for: that second part is slow on a busy Mac.
     let use: MicUse
-    if let e = ears, rule.paused, e.live { use = MicUse(call: e.call) }
+    if let e = ears, rule.paused || wasApart, e.live { use = MicUse(call: e.call) }
     else if ears == nil && !micOn() { use = MicUse() }
-    else if !wasOn && ears == nil { use = MicUse(others: true) }
+    else if !wasOn && ears == nil && !claudeApart() { use = MicUse(others: true) }
     else { use = micUse() }
     if let e = ears, use.call == nil || use.call! != e.call {
         log("call ended or moved, could hear both sides: \(e.works)")
         e.stop(); ears = nil
     }
-    if let c = use.call, ears == nil { log("Claude call"); ears = CallEars(c, threshold: speechLevel) }
+    if let c = use.call, ears == nil { log("Claude call"); ears = CallEars(c, threshold: speechLevel); music = [] }
+    let apart = use.call != nil && claudeApart() && inHeadphones(paused.isEmpty ? music : paused)
+    if apart != wasApart { log(apart ? "music is only in the headphones: leaving it on for this call" : "music is not only in the headphones"); wasApart = apart }
 
     let last = [ears?.mic.lastSound, ears?.claude.lastSound].compactMap { $0 }.max()
-    let forCall = rule.step(call: use.call != nil, works: ears?.works ?? false,
+    let forCall = rule.step(call: use.call != nil && !apart, works: ears?.works ?? false,
                             quietFor: last.map { Date().timeIntervalSince($0) } ?? 0,
-                            claudeSpeaking: ears?.claude.lastSound.map { $0 > lastLook } ?? false,
-                            quietAfter: quietAfter)
+                            claudeSpeaking: ears?.claude.lastSound.map { $0 > lastLook } ?? false, quietAfter: quietAfter)
     lastLook = Date()
-    let on = use.others || forCall
+    let on = !switchedOff && (use.others || forCall)
     defer { wasOn = on }
     if on {
         quietSince = nil
         // Only as talking starts: anything started in the middle was started on purpose.
         if !wasOn && paused.isEmpty {
+            if use.call != nil, !use.others, claudeApart() {
+                music = nowPlaying("status").filter { $0.hasPrefix("playing ") }.map { String($0.dropFirst(8)) }
+                if inHeadphones(music) { return }
+            }
             let t = Date()
             paused = nowPlaying("pause")
+            if !paused.isEmpty { music = paused }
             log((paused.isEmpty ? "talking, nothing playing" : "talking, paused \(apps(paused))") + String(format: " (%.1f s)", Date().timeIntervalSince(t)))
         }
     } else if !paused.isEmpty {
