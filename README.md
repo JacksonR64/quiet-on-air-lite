@@ -43,6 +43,7 @@ To change the 30 seconds: `defaults write com.jackson.quiet-on-air-lite.settings
 | Check whether any mic is live and what is playing | `./quiet-on-air-lite --status` |
 | Pause what is playing for 3 s, then resume it | `./quiet-on-air-lite --test` |
 | Turn pausing off or on (no restart) | `./quiet-on-air-lite off` / `./quiet-on-air-lite on` |
+| Pause for the whole of a Claude call, headphones included | `./quiet-on-air-lite mode call` |
 | Pause headphone audio on a call while either of you talks | `./quiet-on-air-lite mode either` |
 | ...only while you talk | `./quiet-on-air-lite mode me` |
 | ...only while Claude talks | `./quiet-on-air-lite mode claude` |

@@ -112,9 +112,9 @@ Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { _ in
                             quietFor: last.map { Date().timeIntervalSince($0) } ?? 0,
                             claudeSpeaking: ears?.claude.lastSound.map { $0 > lastLook } ?? false, quietAfter: quietAfter)
     // Claude's words have short gaps, so Claude counts as talking for a moment after each sound.
-    if apart, let e = ears, mode.pauses(mic: e.mic.lastSound.map { $0 > lastLook } ?? false,
+    if apart, mode != .call, let e = ears, mode.pauses(mic: e.mic.lastSound.map { $0 > lastLook } ?? false,
                                         claude: e.claude.lastSound.map { Date().timeIntervalSince($0) < 0.8 } ?? false) { lastTalk = Date() }
-    let forCall = apart ? Date().timeIntervalSince(lastTalk) < 4 : ruleSays
+    let forCall = mode == .call ? use.call != nil : apart ? Date().timeIntervalSince(lastTalk) < 4 : ruleSays
     lastLook = Date()
     let on = !switchedOff && (use.others || forCall)
     defer { wasOn = on }
@@ -122,7 +122,7 @@ Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { _ in
         quietSince = nil
         // Only as talking starts: anything started in the middle was started on purpose.
         if !wasOn && paused.isEmpty {
-            if use.call != nil, !use.others, !apart, claudeApart() {
+            if use.call != nil, !use.others, !apart, mode != .call, claudeApart() {
                 music = nowPlaying("status").filter { $0.hasPrefix("playing ") }.map { String($0.dropFirst(8)) }
                 if inHeadphones(music) { return }
             }

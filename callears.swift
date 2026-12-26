@@ -151,12 +151,14 @@ func inHeadphones(_ players: [String]) -> Bool {
     }
 }
 
-/// What pauses music that is only in headphones, during a Claude call.
+/// What pauses music during a Claude call. `call` is the whole call, wherever the music is.
+/// The rest are for music that is only in headphones.
 enum Mode: String, CaseIterable {
-    case either, me, claude, never
+    case call, either, me, claude, never
     /// The mic can hear Claude through the speakers, so a sound there only counts as you while Claude is silent.
     func pauses(mic: Bool, claude: Bool) -> Bool {
         switch self {
+        case .call: true
         case .either: mic || claude
         case .me: mic && !claude
         case .claude: claude
