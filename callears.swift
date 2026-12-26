@@ -166,6 +166,7 @@ enum Mode: String, CaseIterable {
         }
     }
     init?(said: String) {
+        if said.lowercased() == "jackson talking" { self = .me; return }
         guard let m = Mode.allCases.first(where: { [$0.rawValue, $0.name.lowercased()].contains(said.lowercased()) }) else { return nil }
         self = m
     }
@@ -197,7 +198,7 @@ func checkCallRule() {
     let heard = [(true, false), (false, true), (true, true), (false, false)]  // you, Claude, both, nobody
     func m(_ x: Mode) -> [Bool] { heard.map { x.pauses(mic: $0.0, claude: $0.1) } }
     precondition(m(.either) == [true, true, true, false]); precondition(m(.me) == [true, false, false, false])
-    precondition(Mode.allCases.allSatisfy { Mode(said: $0.name) == $0 && Mode(said: $0.rawValue) == $0 } && Mode(said: "loud") == nil)
+    precondition(Mode.allCases.allSatisfy { Mode(said: $0.name) == $0 && Mode(said: $0.rawValue) == $0 } && Mode(said: "Jackson talking") == .me && Mode(said: "loud") == nil)
     precondition(m(.claude) == [false, true, true, false]); precondition(m(.never) == [false, false, false, false])
     var r = CallRule()
     func s(_ call: Bool, _ quiet: Double, _ claude: Bool = false, works: Bool = true) -> Bool { r.step(call: call, works: works, quietFor: quiet, claudeSpeaking: claude, quietAfter: 30) }
